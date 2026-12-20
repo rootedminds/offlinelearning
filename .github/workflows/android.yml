@@ -1,0 +1,51 @@
+name: Build Android app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licences
+        run: yes | sdkmanager --licenses > /dev/null || true
+      - run: npm ci
+      - run: npm run generate:assets
+      - run: npm run validate
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.2'
+      - name: Generate Gradle wrapper
+        working-directory: android
+        run: gradle wrapper --gradle-version 9.8.2
+      - name: Sync web app into Android project
+        run: npx cap sync android
+      - name: Build debug APK (installable for testing)
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - name: Build release AAB (sign before Play Store upload)
+        working-directory: android
+        run: ./gradlew bundleRelease
+      - name: Upload APK and AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: playable-learning-activities-android
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error

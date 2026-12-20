@@ -1,0 +1,50 @@
+name: Build iOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    # iOS builds require a macOS runner with Xcode.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run generate:assets
+      - run: npm run validate
+      - name: Sync web app into iOS project
+        run: npx cap sync ios
+      # Capacitor 9 uses Swift Package Manager; no CocoaPods step is needed.
+      - name: Build for iOS Simulator (unsigned)
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Zip simulator app
+        run: |
+          APP_PATH=$(find ios/build -name 'App.app' -type d | head -n 1)
+          echo "Built app: $APP_PATH"
+          ditto -c -k --keepParent "$APP_PATH" playable-learning-activities-ios-simulator.zip
+      - name: Upload iOS simulator build
+        uses: actions/upload-artifact@v4
+        with:
+          name: playable-learning-activities-ios-simulator
+          path: playable-learning-activities-ios-simulator.zip
+          if-no-files-found: error
+      # NOTE: A device / App Store build additionally needs an Apple Developer
+      # account, signing certificate and provisioning profile stored as GitHub
+      # Actions secrets. See docs/MOBILE_RELEASE.md.
