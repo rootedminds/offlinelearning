@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Playable Learning Activities</string>
+    <string name="title_activity_main">Playable Learning Activities</string>
+    <string name="package_name">com.rootedminds.offlinelearning</string>
+    <string name="custom_url_scheme">com.rootedminds.offlinelearning</string>
+</resources>

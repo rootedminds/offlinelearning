@@ -1,0 +1,27 @@
+{
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  },
+  "description": "30,000 playable learning activities for ages 3 to 12. Static website, offline PWA and Capacitor mobile app from one codebase.",
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "playable-learning-activities",
+  "private": true,
+  "scripts": {
+    "build:website": "node scripts/build-website.mjs",
+    "cap:android": "npx cap sync android",
+    "cap:ios": "npx cap sync ios",
+    "cap:sync": "npx cap sync",
+    "serve": "node scripts/serve.mjs",
+    "validate": "node scripts/validate.mjs",
+    "generate:assets": "node scripts/generate-assets.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
