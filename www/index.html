@@ -502,7 +502,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp
 function ageInfo(age){return AGES[age-3];}
 /* ============ Compact progress storage (2 bits of stars per activity) ============ */
 var STORE_KEY="playable-learning-v2",OLD_KEY="playable-learning-v1";
-var store={profile:{name:"Explorer",avatar:"🦊"},sound:true,last:null,stars:{},creations:[]};
+var store={profile:{name:"Explorer",avatar:"🦊"},sound:true,voice:true,last:null,stars:{},creations:[]};
 function blankStars(){return new Uint8Array(750);}
 function starsBytes(age){
   var raw=store.stars[age];
@@ -569,6 +569,28 @@ function beep(freq,dur,delay,type){if(!store.sound)return;try{
 function soundGood(){beep(523,.18,0);beep(659,.18,.12);beep(784,.3,.24);}
 function soundTry(){beep(220,.2,0,"triangle");}
 function soundClick(){beep(660,.07,0,"triangle");}
+/* ============ Voice instructions (device text-to-speech, works offline) ============ */
+var lastInstruction="";
+function plainText(html){var d=document.createElement("div");d.innerHTML=html||"";return (d.textContent||"").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu,"").replace(/\s+/g," ").trim();}
+function speak(text){
+  if(store.voice===false||!("speechSynthesis" in window))return;
+  var t=plainText(text);if(!t)return;
+  try{
+    speechSynthesis.cancel();
+    var u=new SpeechSynthesisUtterance(t);
+    u.lang="en-GB";u.rate=.92;u.pitch=1.05;
+    var vs=speechSynthesis.getVoices()||[];
+    var v=vs.filter(function(x){return /^en[-_]GB/i.test(x.lang);})[0]||vs.filter(function(x){return /^en/i.test(x.lang);})[0];
+    if(v)u.voice=v;
+    speechSynthesis.speak(u);
+  }catch(e){}
+}
+function stopSpeak(){try{if("speechSynthesis" in window)speechSynthesis.cancel();}catch(e){}}
+document.addEventListener("click",function(e){
+  var b=e.target.closest?e.target.closest(".listen-btn"):null;
+  if(b){e.preventDefault();speak(b.dataset.speak||lastInstruction);}
+});
+
 /* shared option helpers for generators */
 function numOptions(rng,answer,count,spread,allowNegative){
   var set={};set[answer]=true;var opts=[answer];
@@ -2115,7 +2137,7 @@ GEN.story=function(ctx){
 /* ============ Renderers A ============ */
 var RENDER={};
 var mistakes=0,finished=false,currentHint="",currentHintAction=null;
-function instructionHTML(t){return '<p class="instruction">'+t+"</p>";}
+function instructionHTML(t){lastInstruction=plainText(t);return '<p class="instruction">'+t+'</p><div style="text-align:center;margin:-6px 0 14px"><button type="button" class="pill listen-btn" aria-label="Listen to the instruction">\u{1F50A} Listen</button></div>';}
 function svgPic(emoji,cx,cy,size){
   var u=document.createElementNS("http://www.w3.org/2000/svg","use");
   u.setAttribute("href","#tw-"+picCode(emoji));
@@ -3713,6 +3735,7 @@ function topbarHTML(){
    +'<span class="avatar">'+pic(store.profile.avatar)+'</span><span>'+esc(store.profile.name)+'</span></button>'
    +'<span class="pill" aria-label="Total stars">'+pic("⭐")+" "+totalStars()+'</span><span class="spacer"></span>'
    +'<button class="icon-btn" id="sound-btn" aria-label="Toggle sound">'+(store.sound?"Sound on":"Sound off")+'</button>'
+   +'<button class="icon-btn" id="voice-btn" aria-label="Toggle voice instructions">'+(store.voice===false?"Voice off":"Voice on")+'</button>'
    +'<button class="pill" id="parents-btn">Parents</button></div>';
 }
 function bindTopbar(){
@@ -3720,12 +3743,14 @@ function bindTopbar(){
   document.getElementById("parents-btn").onclick=function(){view={name:"parents"};render();};
   document.getElementById("sound-btn").onclick=function(){
     store.sound=!store.sound;saveStore();render();if(store.sound)soundClick();};
+  var vb=document.getElementById("voice-btn");
+  if(vb)vb.onclick=function(){store.voice=store.voice===false?true:false;saveStore();if(store.voice===false)stopSpeak();render();if(store.voice)speak("Voice instructions on.");};
 }
 function setAgeTheme(age){
   var a=ageInfo(age),r=document.documentElement.style;
   r.setProperty("--age1",a.c1);r.setProperty("--age2",a.c2);r.setProperty("--ageaccent",a.accent);
 }
-function render(){
+function render(){stopSpeak();
   window.scrollTo(0,0);
   if(view.name==="home")renderHome();
   else if(view.name==="sections")renderSections();
@@ -3955,6 +3980,7 @@ function renderPlay(){
   document.getElementById("next-btn2").onclick=function(){
     openPlay(view.age,view.n===3000?1:view.n+1);};
   RENDER[meta.engine](document.getElementById("game"),view.age,p,meta);
+  if(view.age<=7&&lastInstruction)setTimeout(function(){speak(lastInstruction);},350);
 }
 function showFeedback(msg,kind,buttons){
   var f=document.getElementById("feedback");if(!f)return;
@@ -3962,11 +3988,11 @@ function showFeedback(msg,kind,buttons){
   f.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function wrong(msg){
-  if(finished)return;mistakes++;soundTry();
+  if(finished)return;mistakes++;soundTry();speak(msg||"Good try! Have another go.");
   showFeedback(msg||"Good try! Have another go — you can do it.","try");
 }
 function succeed(msg){
-  if(finished)return;finished=true;soundGood();
+  if(finished)return;finished=true;soundGood();speak(msg||"Well done!");
   var stars=mistakes===0?3:(mistakes<=2?2:1);
   setStars(view.age,view.n,stars);
   var game=document.getElementById("game");
