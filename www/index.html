@@ -592,20 +592,70 @@ function speakFeedback(kind,msg){
   playClip(list[Math.floor(Math.random()*list.length)]);
 }
 function plainText(html){var d=document.createElement("div");d.innerHTML=html||"";return (d.textContent||"").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu,"").replace(/\s+/g," ").trim();}
+/* Packed on-device speech engine: Kitten TTS Nano int8 (Apache-2.0, KittenML)
+   via official KittenTTS-web bundle + ONNX Runtime Web. No device voice, no cloud. */
+var ttsEngine=null,ttsLoading=null,ttsFailed=false,ttsAudio=null,ttsCache={},speakSeq=0;
+function voiceStatus(msg){
+  var el=document.getElementById("voice-status");
+  if(!msg){if(el)el.remove();return;}
+  if(!el){el=document.createElement("div");el.id="voice-status";
+    el.style.cssText="position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#7c3aed;color:#fff;font-weight:900;padding:10px 18px;border-radius:999px;z-index:999;box-shadow:0 8px 24px rgba(0,0,0,.25)";
+    document.body.appendChild(el);}
+  el.textContent=msg;
+}
+function loadScript(src){return new Promise(function(res,rej){
+  var sc=document.createElement("script");sc.src=src;sc.onload=res;sc.onerror=rej;document.head.appendChild(sc);});}
+function fetchBuf(url){return fetch(url).then(function(r){if(!r.ok)throw new Error(url+" "+r.status);return r.arrayBuffer();});}
+function fetchText(url){return fetch(url).then(function(r){if(!r.ok)throw new Error(url+" "+r.status);return r.text();});}
+function ensureTTS(){
+  if(ttsEngine)return Promise.resolve(ttsEngine);
+  if(ttsFailed)return Promise.reject(new Error("tts unavailable"));
+  if(ttsLoading)return ttsLoading;
+  voiceStatus("\u{1F50A} Getting the voice ready\u2026");
+  ttsLoading=loadScript("tts/kittentts-web.js").then(function(){
+    return Promise.all([fetchBuf("tts/kitten_tts_nano_v0_8.onnx"),fetchBuf("tts/voices.npz"),
+      fetchText("tts/en_rules"),fetchText("tts/en_list")]);
+  }).then(function(parts){
+    var K=window.KittenTTSWeb;
+    return K.KittenTTS.create({
+      model:"nano-int8",defaultVoice:"rosie",speed:0.95,analytics:false,ortNumThreads:2,
+      ortWasmPath:new URL("tts/",window.location.href).href,
+      modelFiles:{onnxData:new Uint8Array(parts[0]),voicesData:new Uint8Array(parts[1])},
+      phonemizer:new K.CEPhonemizer({rulesText:parts[2],listText:parts[3],dialect:"en-us"})
+    });
+  }).then(function(engine){
+    ttsEngine=engine;voiceStatus("");return engine;
+  }).catch(function(e){
+    ttsFailed=true;voiceStatus("");throw e;
+  });
+  return ttsLoading;
+}
 function speak(text){
-  if(store.voice===false||!("speechSynthesis" in window))return;
+  if(store.voice===false)return;
   var t=plainText(text);if(!t)return;
+  var seq=++speakSeq;
+  if(ttsCache[t]){playTTSBlob(ttsCache[t],seq);return;}
+  ensureTTS().then(function(engine){
+    return engine.generate(t,{voice:"rosie",speed:0.95});
+  }).then(function(result){
+    return new Blob([result.wavData()],{type:"audio/wav"});
+  }).then(function(wav){
+    ttsCache[t]=wav;
+    if(seq===speakSeq)playTTSBlob(wav,seq);
+  }).catch(function(){
+    /* Engine unavailable: friendly clip only, never device voice. */
+    if(seq===speakSeq)playClip("listen");
+  });
+}
+function playTTSBlob(wav,seq){
   try{
-    speechSynthesis.cancel();
-    var u=new SpeechSynthesisUtterance(t);
-    u.lang="en-IN";u.rate=.95;u.pitch=1.1;
-    var vs=speechSynthesis.getVoices()||[];
-    var v=vs.filter(function(x){return /^en[-_]IN/i.test(x.lang);})[0]||vs.filter(function(x){return /^en[-_]GB/i.test(x.lang);})[0]||vs.filter(function(x){return /^en/i.test(x.lang);})[0];
-    if(v)u.voice=v;
-    speechSynthesis.speak(u);
+    if(voiceAudio)voiceAudio.pause();
+    if(ttsAudio)ttsAudio.pause();
+    ttsAudio=new Audio(URL.createObjectURL(wav));
+    ttsAudio.play();
   }catch(e){}
 }
-function stopSpeak(){try{if("speechSynthesis" in window)speechSynthesis.cancel();}catch(e){}}
+function stopSpeak(){speakSeq++;try{if(ttsAudio)ttsAudio.pause();}catch(e){}}
 document.addEventListener("click",function(e){
   var b=e.target.closest?e.target.closest(".listen-btn"):null;
   if(b){e.preventDefault();speak(b.dataset.speak||lastInstruction);}
