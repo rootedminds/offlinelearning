@@ -21,9 +21,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
-      - name: Accept Android SDK licences
-        run: yes | sdkmanager --licenses > /dev/null || true
+      - name: Accept Android SDK licences and install platform 37
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
       - run: npm ci
       - run: npm run generate:assets
       - run: npm run validate
