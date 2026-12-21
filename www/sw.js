@@ -1,5 +1,5 @@
 /* Offline-first service worker. Bump CACHE_VERSION when the app changes. */
-const CACHE_VERSION = 'playable-learning-activities-v2';
+const CACHE_VERSION = 'playable-learning-activities-v3';
 const CORE_ASSETS = [
   './',
   'index.html',

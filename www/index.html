@@ -571,6 +571,26 @@ function soundTry(){beep(220,.2,0,"triangle");}
 function soundClick(){beep(660,.07,0,"triangle");}
 /* ============ Voice instructions (device text-to-speech, works offline) ============ */
 var lastInstruction="";
+var VOICE_CLIPS={"well done":"well-done","great job superstar":"great-job","correct":"correct","correct brilliant":"correct","super work":"super","amazing you did it":"amazing","good try have another go you can do it":"good-try","not quite think again":"not-quite","every pair matched":"every-pair","you found the way through the maze":"maze","great memory that was the missing one":"memory","everything sorted perfectly":"sorted","perfect order":"perfect-order","what a wonderful creation artist":"creation","correct counting":"counting","pattern cracked":"pattern","sharp eyes":"sharp-eyes","wonderful writing storyteller":"storyteller","super memory":"memory","correct clever thinking":"correct","correct great chart reading":"correct","ladder complete":"finished","correct direction":"correct"};
+var PRAISE_CLIPS=["well-done","great-job","amazing","super","finished","star"];
+var TRY_CLIPS=["good-try","not-quite","try-again","nearly"];
+var voiceAudio=null;
+function playClip(name){
+  if(store.voice===false)return false;
+  try{stopSpeak();if(voiceAudio)voiceAudio.pause();
+    voiceAudio=new Audio("voice/"+name+".mp3");voiceAudio.play();return true;
+  }catch(e){return false;}
+}
+function clipFor(text){
+  var key=plainText(text).toLowerCase().replace(/[^a-z0-9 ]/g,"").replace(/\s+/g," ").trim();
+  return VOICE_CLIPS[key]||null;
+}
+function speakFeedback(kind,msg){
+  var exact=clipFor(msg||"");
+  if(exact&&playClip(exact))return;
+  var list=kind==="good"?PRAISE_CLIPS:TRY_CLIPS;
+  playClip(list[Math.floor(Math.random()*list.length)]);
+}
 function plainText(html){var d=document.createElement("div");d.innerHTML=html||"";return (d.textContent||"").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu,"").replace(/\s+/g," ").trim();}
 function speak(text){
   if(store.voice===false||!("speechSynthesis" in window))return;
@@ -578,9 +598,9 @@ function speak(text){
   try{
     speechSynthesis.cancel();
     var u=new SpeechSynthesisUtterance(t);
-    u.lang="en-GB";u.rate=.92;u.pitch=1.05;
+    u.lang="en-IN";u.rate=.95;u.pitch=1.1;
     var vs=speechSynthesis.getVoices()||[];
-    var v=vs.filter(function(x){return /^en[-_]GB/i.test(x.lang);})[0]||vs.filter(function(x){return /^en/i.test(x.lang);})[0];
+    var v=vs.filter(function(x){return /^en[-_]IN/i.test(x.lang);})[0]||vs.filter(function(x){return /^en[-_]GB/i.test(x.lang);})[0]||vs.filter(function(x){return /^en/i.test(x.lang);})[0];
     if(v)u.voice=v;
     speechSynthesis.speak(u);
   }catch(e){}
@@ -3744,7 +3764,7 @@ function bindTopbar(){
   document.getElementById("sound-btn").onclick=function(){
     store.sound=!store.sound;saveStore();render();if(store.sound)soundClick();};
   var vb=document.getElementById("voice-btn");
-  if(vb)vb.onclick=function(){store.voice=store.voice===false?true:false;saveStore();if(store.voice===false)stopSpeak();render();if(store.voice)speak("Voice instructions on.");};
+  if(vb)vb.onclick=function(){store.voice=store.voice===false?true:false;saveStore();if(store.voice===false)stopSpeak();render();if(store.voice)playClip("welcome");};
 }
 function setAgeTheme(age){
   var a=ageInfo(age),r=document.documentElement.style;
@@ -3988,11 +4008,11 @@ function showFeedback(msg,kind,buttons){
   f.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function wrong(msg){
-  if(finished)return;mistakes++;soundTry();speak(msg||"Good try! Have another go.");
+  if(finished)return;mistakes++;soundTry();speakFeedback("try",msg);
   showFeedback(msg||"Good try! Have another go — you can do it.","try");
 }
 function succeed(msg){
-  if(finished)return;finished=true;soundGood();speak(msg||"Well done!");
+  if(finished)return;finished=true;soundGood();speakFeedback("good",msg);
   var stars=mistakes===0?3:(mistakes<=2?2:1);
   setStars(view.age,view.n,stars);
   var game=document.getElementById("game");
