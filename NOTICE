@@ -13,3 +13,11 @@ https://github.com/KittenML/KittenTTS-web (analytics disabled in this app)
 ONNX Runtime Web by Microsoft, MIT License.
 English pronunciation rules (en_rules/en_list) from espeak-ng,
 GNU General Public License v3: https://github.com/espeak-ng/espeak-ng
+
+Hindi voice engine: KittenTTS 2 Nano Hindi int4 model, Priya voice embedding
+and IPA vocabulary by KittenML, Apache License 2.0:
+https://huggingface.co/KittenML/kitten-tts-2-nano
+Hindi pronunciation dictionary (tts-hi/phonemes.json) was generated at build
+time for this project's original Hindi translations; no espeak-ng code or
+data is included in the Hindi pack. Hindi translations are original to this
+project. ONNX Runtime Web (MIT) runs both voice engines in the browser.

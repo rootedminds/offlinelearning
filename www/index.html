@@ -502,7 +502,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp
 function ageInfo(age){return AGES[age-3];}
 /* ============ Compact progress storage (2 bits of stars per activity) ============ */
 var STORE_KEY="playable-learning-v2",OLD_KEY="playable-learning-v1";
-var store={profile:{name:"Explorer",avatar:"🦊"},sound:true,voice:true,last:null,stars:{},creations:[]};
+var store={profile:{name:"Explorer",avatar:"🦊"},sound:true,voice:true,lang:"en",last:null,stars:{},creations:[]};
 function blankStars(){return new Uint8Array(750);}
 function starsBytes(age){
   var raw=store.stars[age];
@@ -585,13 +585,213 @@ function clipFor(text){
   var key=plainText(text).toLowerCase().replace(/[^a-z0-9 ]/g,"").replace(/\s+/g," ").trim();
   return VOICE_CLIPS[key]||null;
 }
+var HI_PRAISE_CLIPS=["well-done","great-job","amazing","super","finished","star"];
+var HI_TRY_CLIPS=["good-try","not-quite","try-again","nearly"];
+function playClipHi(name){
+  if(store.voice===false)return false;
+  try{stopSpeak();if(voiceAudio)voiceAudio.pause();
+    voiceAudio=new Audio("voice-hi/"+name+".mp3");voiceAudio.play();return true;
+  }catch(e){return false;}
+}
 function speakFeedback(kind,msg){
+  if(store.lang==="hi"){
+    var hl=kind==="good"?HI_PRAISE_CLIPS:HI_TRY_CLIPS;
+    playClipHi(hl[Math.floor(Math.random()*hl.length)]);return;
+  }
   var exact=clipFor(msg||"");
   if(exact&&playClip(exact))return;
   var list=kind==="good"?PRAISE_CLIPS:TRY_CLIPS;
   playClip(list[Math.floor(Math.random()*list.length)]);
 }
 function plainText(html){var d=document.createElement("div");d.innerHTML=html||"";return (d.textContent||"").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu,"").replace(/\s+/g," ").trim();}
+
+/* ============ Hindi language pack (lazy-loaded hi.js + tts-hi/) ============ */
+function isHindi(){return store.lang==="hi"&&typeof hiText!=="undefined";}
+function L(en,hi){return isHindi()?hi:en;}
+var hiLoading=null;
+function loadHindi(){
+  if(typeof hiText!=="undefined")return Promise.resolve();
+  if(hiLoading)return hiLoading;
+  hiLoading=loadScript("hi.js");
+  return hiLoading;
+}
+function trTitle(t){return isHindi()?(HI_TITLES[t]||hiText(t)):t;}
+function trAgeName(a){return isHindi()&&HI_AGES[a.age]?HI_AGES[a.age][0]:a.name;}
+function trAgeTag(a){return isHindi()&&HI_AGES[a.age]?HI_AGES[a.age][1]:a.tag;}
+function trSection(i){return isHindi()?HI_SECTIONS[i]:SECTIONS[i].name;}
+function trEngine(k){return isHindi()?(HI_ENGINES[k]||ENGINES[k].label):ENGINES[k].label;}
+function trHint(t){return isHindi()?(HI_HINTS[t]||hiText(t)):t;}
+function trPassage(t){return isHindi()?hiPassage(t):t;}
+function trField(t){return isHindi()?(HI_FIELDS[t]||t):t;}
+function trLabel(t){return isHindi()?hiVocab(String(t)):t;}
+function trInstructionText(t){
+  if(!isHindi())return t;
+  var s=String(t).trim();
+  var m=s.match(/^Is this true or false\? ([\s\S]+)$/);
+  if(m)return "क्या यह सही है या ग़लत? "+(HI_STATEMENTS[m[1]]||hiText(m[1]));
+  if(HI_STATEMENTS[s])return HI_STATEMENTS[s];
+  return hiText(s);
+}
+/* Hindi voice: KittenTTS 2 Nano Hindi int4, Priya voice (Apache-2.0).
+   Phonemes come from a build-time word dictionary (tts-hi/phonemes.json);
+   no espeak-ng code or data ships in the app. Runtime is ONNX Runtime Web (MIT),
+   reusing the wasm already bundled for the English engine. */
+var hiEngine=null,hiEngineLoading=null,hiEngineFailed=false;
+function ensureHindiTTS(){
+  if(hiEngine)return Promise.resolve(hiEngine);
+  if(hiEngineFailed)return Promise.reject(new Error("hindi tts unavailable"));
+  if(hiEngineLoading)return hiEngineLoading;
+  voiceStatus("\u{1F50A} आवाज़ तैयार हो रही है…");
+  hiEngineLoading=loadScript("tts-hi/ort.wasm.min.js").then(function(){
+    return Promise.all([fetchBuf("tts-hi/kitten_tts_2_nano_hi_int4.onnx"),
+      fetchBuf("tts-hi/priya.bin"),fetchText("tts-hi/phonemes.json")]);
+  }).then(function(parts){
+    var ort=window.ort;
+    ort.env.wasm.wasmPaths=new URL("tts/",window.location.href).href;
+    ort.env.wasm.numThreads=1;
+    var dict=JSON.parse(parts[2]);
+    var style16=new Uint16Array(parts[1]);
+    return ort.InferenceSession.create(new Uint8Array(parts[0]),
+      {executionProviders:["wasm"]}).then(function(session){
+        hiEngine={session:session,style16:style16,vocab:dict.vocab,words:dict.words};
+        voiceStatus("");return hiEngine;
+      });
+  }).catch(function(e){hiEngineFailed=true;voiceStatus("");throw e;});
+  return hiEngineLoading;
+}
+var HI_ONES=["शून्य","एक","दो","तीन","चार","पाँच","छह","सात","आठ","नौ","दस","ग्यारह","बारह","तेरह","चौदह","पंद्रह","सोलह","सत्रह","अठारह","उन्नीस","बीस","इक्कीस","बाईस","तेईस","चौबीस","पच्चीस","छब्बीस","सत्ताईस","अट्ठाईस","उनतीस","तीस","इकतीस","बत्तीस","तैंतीस","चौंतीस","पैंतीस","छत्तीस","सैंतीस","अड़तीस","उनतालीस","चालीस","इकतालीस","बयालीस","तैंतालीस","चवालीस","पैंतालीस","छियालीस","सैंतालीस","अड़तालीस","उनचास","पचास","इक्यावन","बावन","तिरपन","चौवन","पचपन","छप्पन","सत्तावन","अट्ठावन","उनसठ","साठ","इकसठ","बासठ","तिरसठ","चौंसठ","पैंसठ","छियासठ","सड़सठ","अड़सठ","उनहत्तर","सत्तर","इकहत्तर","बहत्तर","तिहत्तर","चौहत्तर","पचहत्तर","छिहत्तर","सतहत्तर","अठहत्तर","उनासी","अस्सी","इक्यासी","बयासी","तिरासी","चौरासी","पचासी","छियासी","सत्तासी","अट्ठासी","नवासी","नब्बे","इक्यानवे","बानवे","तिरानवे","चौरानवे","पचानवे","छियानवे","सत्तानवे","अट्ठानवे","निन्यानवे"];
+function hiNumberWords(n){
+  n=Math.floor(Math.abs(n));
+  if(n<100)return HI_ONES[n];
+  if(n<1000)return HI_ONES[Math.floor(n/100)]+" सौ"+(n%100?" "+HI_ONES[n%100]:"");
+  if(n<100000)return hiNumberWords(Math.floor(n/1000))+" हज़ार"+(n%1000?" "+hiNumberWords(n%1000):"");
+  if(n<10000000)return hiNumberWords(Math.floor(n/100000))+" लाख"+(n%100000?" "+hiNumberWords(n%100000):"");
+  return hiNumberWords(Math.floor(n/10000000))+" करोड़"+(n%10000000?" "+hiNumberWords(n%10000000):"");
+}
+var HI_LETTER_NAMES={A:"ए",B:"बी",C:"सी",D:"डी",E:"ई",F:"एफ",G:"जी",H:"एच",I:"आई",J:"जे",K:"के",L:"एल",M:"एम",N:"एन",O:"ओ",P:"पी",Q:"क्यू",R:"आर",S:"एस",T:"टी",U:"यू",V:"वी",W:"डब्ल्यू",X:"एक्स",Y:"वाई",Z:"ज़ेड"};
+function hiSpeakable(t){
+  var s=" "+String(t)+" ";
+  s=s.replace(/₹\s*([\d,]+(?:\.\d+)?)/g,function(_,n){return " "+n+" रुपये ";});
+  s=s.replace(/([\d,]+(?:\.\d+)?)\s*%/g,function(_,n){return " "+n+" प्रतिशत ";});
+  s=s.replace(/(\d+)\s*\/\s*(\d+)/g,function(_,a,b){return " "+a+" बटा "+b+" ";});
+  s=s.replace(/×/g," गुणा ").replace(/÷/g," भाग ").replace(/=/g," बराबर ");
+  s=s.replace(/(\d)\s*\+\s*(\d)/g,"$1 जमा $2");
+  s=s.replace(/(\d)\s*[−–-]\s*(\d)/g,"$1 घटा $2");
+  s=s.replace(/([\d,]+)\.(\d+)/g,function(_,a,b){
+    return a+" दशमलव "+b.split("").map(function(d){return HI_ONES[+d];}).join(" ");});
+  s=s.replace(/[\d,]+/g,function(n){
+    var v=parseInt(n.replace(/,/g,""),10);
+    return isNaN(v)?n:" "+hiNumberWords(v)+" ";});
+  s=s.replace(/\b([A-Za-z])(\d)/g,function(_,ch,d){return HI_LETTER_NAMES[ch.toUpperCase()]+" "+d;});
+  s=s.replace(/\b[A-Za-z]\b/g,function(ch){return HI_LETTER_NAMES[ch.toUpperCase()]||ch;});
+  return s.replace(/\s+/g," ").trim();
+}
+function hiPhonemize(engine,text){
+  var s=hiSpeakable(text);
+  var tokens=s.split(/(\s+|[।.!?,;:“”"()—–-])/).filter(function(x){return x!=="";});
+  var out=[];
+  tokens.forEach(function(tok){
+    if(/^\s+$/.test(tok)){out.push(" ");return;}
+    if("।.".indexOf(tok)>=0){out.push(".");return;}
+    if("!?,".indexOf(tok)>=0){out.push(tok);return;}
+    if(";:—–-".indexOf(tok)>=0){out.push(",");return;}
+    if("“”\"()".indexOf(tok)>=0)return;
+    var clean=tok.replace(/[“”"()]/g,"");
+    var ph=engine.words[clean]||engine.words[clean.toLowerCase()];
+    if(ph){out.push(ph);return;}
+    /* unknown word: spell Latin letters, skip unknown Devanagari gracefully */
+    if(/^[A-Za-z]+$/.test(clean)){
+      out.push(clean.split("").map(function(ch){
+        var nm=HI_LETTER_NAMES[ch.toUpperCase()];
+        return engine.words[nm]||"";}).join(" "));
+    }
+  });
+  return out.join("").replace(/\s+/g," ").trim();
+}
+function hiChunks(phonemes){
+  if(phonemes.length<=350)return[phonemes];
+  var parts=[],rest=phonemes;
+  while(rest.length>350){
+    var cut=rest.lastIndexOf(". ",350);
+    if(cut<80)cut=rest.lastIndexOf(" ",350);
+    if(cut<80)cut=350;
+    parts.push(rest.slice(0,cut+1).trim());rest=rest.slice(cut+1).trim();
+  }
+  if(rest)parts.push(rest);
+  return parts;
+}
+function hiStyleRow(engine,row){
+  var out=new Float32Array(256),base=row*256;
+  for(var i=0;i<256;i++){
+    var h=engine.style16[base+i];
+    var sign=(h>>15)?-1:1,exp=(h>>10)&31,frac=h&1023;
+    if(exp===0)out[i]=sign*Math.pow(2,-14)*(frac/1024);
+    else if(exp===31)out[i]=frac?NaN:sign*Infinity;
+    else out[i]=sign*Math.pow(2,exp-15)*(1+frac/1024);
+  }
+  return out;
+}
+function hiGenerate(text){
+  return ensureHindiTTS().then(function(engine){
+    var phonemes=hiPhonemize(engine,text);
+    var chunks=hiChunks(phonemes);
+    var pieces=[];
+    var chain=Promise.resolve();
+    chunks.forEach(function(chunk,ci){
+      chain=chain.then(function(){
+        var ids=[0];
+        for(var i=0;i<chunk.length;i++){
+          var ch=chunk[i];
+          if(engine.vocab[ch]!==undefined)ids.push(engine.vocab[ch]);
+          else if(ch==="("||ch===")")ids.push(engine.vocab[","]);
+        }
+        ids.push(10,0);
+        var row=Math.min(ids.length-1,509);
+        var feeds={
+          input_ids:new window.ort.Tensor("int64",
+            BigInt64Array.from(ids.map(function(x){return BigInt(x);})),[1,ids.length]),
+          style:new window.ort.Tensor("float32",hiStyleRow(engine,row),[1,256]),
+          speed:new window.ort.Tensor("float32",new Float32Array([0.95]),[1])
+        };
+        return engine.session.run(feeds).then(function(res){
+          var wav=res.waveform.data,dur=res.durations.data;
+          var total=0;for(var j=0;j<dur.length;j++)total+=Number(dur[j]);
+          var spf=Math.max(1,Math.round(wav.length/Math.max(total,1)));
+          var lead=ci===0?0:Math.max(0,Number(dur[0])-1)*spf;
+          var trail=Math.max(0,Number(dur[dur.length-1])-1)*spf;
+          var end=wav.length;
+          if(lead+trail+spf<wav.length)end=wav.length-trail;
+          var w=new Float32Array(Math.max(0,end-lead));
+          for(var k=0;k<w.length;k++)w[k]=Math.max(-1,Math.min(1,wav[lead+k]));
+          var f=Math.min(120,Math.floor(w.length/8));
+          for(var q=0;q<f;q++){w[q]*=q/f;w[w.length-1-q]*=q/f;}
+          pieces.push(w);
+          if(ci<chunks.length-1)pieces.push(new Float32Array(3600));
+        });
+      });
+    });
+    return chain.then(function(){
+      var len=0;pieces.forEach(function(x){len+=x.length;});
+      var all=new Float32Array(len),off=0;
+      pieces.forEach(function(x){all.set(x,off);off+=x.length;});
+      return hiWavBlob(all,24000);
+    });
+  });
+}
+function hiWavBlob(samples,rate){
+  var buf=new ArrayBuffer(44+samples.length*2),v=new DataView(buf);
+  function wstr(off,str){for(var i=0;i<str.length;i++)v.setUint8(off+i,str.charCodeAt(i));}
+  wstr(0,"RIFF");v.setUint32(4,36+samples.length*2,true);wstr(8,"WAVEfmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);
+  v.setUint16(34,16,true);wstr(36,"data");v.setUint32(40,samples.length*2,true);
+  for(var i=0;i<samples.length;i++){
+    var x=Math.max(-1,Math.min(1,samples[i]));
+    v.setInt16(44+i*2,x<0?x*32768:x*32767,true);
+  }
+  return new Blob([buf],{type:"audio/wav"});
+}
+
 /* Packed on-device speech engine: Kitten TTS Nano int8 (Apache-2.0, KittenML)
    via official KittenTTS-web bundle + ONNX Runtime Web. No device voice, no cloud. */
 var ttsEngine=null,ttsLoading=null,ttsFailed=false,ttsAudio=null,ttsCache={},speakSeq=0;
@@ -634,13 +834,21 @@ function speak(text){
   if(store.voice===false)return;
   var t=plainText(text);if(!t)return;
   var seq=++speakSeq;
-  if(ttsCache[t]){playTTSBlob(ttsCache[t],seq);return;}
+  var cacheKey=(store.lang==="hi"?"hi:":"en:")+t;
+  if(ttsCache[cacheKey]){playTTSBlob(ttsCache[cacheKey],seq);return;}
+  if(store.lang==="hi"){
+    loadHindi().then(function(){return hiGenerate(t);}).then(function(wav){
+      ttsCache[cacheKey]=wav;
+      if(seq===speakSeq)playTTSBlob(wav,seq);
+    }).catch(function(){if(seq===speakSeq)playClipHi("listen");});
+    return;
+  }
   ensureTTS().then(function(engine){
     return engine.generate(t,{voice:"rosie",speed:0.95});
   }).then(function(result){
     return new Blob([result.wavData()],{type:"audio/wav"});
   }).then(function(wav){
-    ttsCache[t]=wav;
+    ttsCache[cacheKey]=wav;
     if(seq===speakSeq)playTTSBlob(wav,seq);
   }).catch(function(){
     /* Engine unavailable: friendly clip only, never device voice. */
@@ -2207,7 +2415,15 @@ GEN.story=function(ctx){
 /* ============ Renderers A ============ */
 var RENDER={};
 var mistakes=0,finished=false,currentHint="",currentHintAction=null;
-function instructionHTML(t){lastInstruction=plainText(t);return '<p class="instruction">'+t+'</p><div style="text-align:center;margin:-6px 0 14px"><button type="button" class="pill listen-btn" aria-label="Listen to the instruction">\u{1F50A} Listen</button></div>';}
+function instructionHTML(t){
+  var picPrefix="",rest=t;
+  var pm=String(t).match(/^(<svg[\s\S]*?<\/svg>)\s*/);
+  if(pm){picPrefix=pm[1]+" ";rest=String(t).slice(pm[0].length);}
+  var plain=plainText(rest);
+  var shown=isHindi()?esc(trInstructionText(plain)):rest;
+  lastInstruction=isHindi()?trInstructionText(plain):plain;
+  return '<p class="instruction">'+picPrefix+shown+'</p><div style="text-align:center;margin:-6px 0 14px"><button type="button" class="pill listen-btn" aria-label="'+L("Listen to the instruction","निर्देश सुनो")+'">\u{1F50A} '+L("Listen","सुनो")+'</button></div>';
+}
 function svgPic(emoji,cx,cy,size){
   var u=document.createElementNS("http://www.w3.org/2000/svg","use");
   u.setAttribute("href","#tw-"+picCode(emoji));
@@ -2233,14 +2449,17 @@ function shapeSVG(shape,colour,size){
   return '<svg viewBox="0 0 100 100" width="'+(size||64)+'" height="'+(size||64)+'" aria-hidden="true"><g fill="'+colour+'">'+(paths[shape]||paths.circle)+"</g></svg>";
 }
 function optionInner(o){
-  if(o.shape)return shapeSVG(o.shape,o.colour,64)+(o.l?'<span class="lbl">'+esc(o.l)+"</span>":"");
+  if(o.shape)return shapeSVG(o.shape,o.colour,64)+(o.l?'<span class="lbl">'+esc(trLabel(o.l))+"</span>":"");
   if(o.e){
     var style="";
     if(o.scale)style=' style="font-size:'+Math.round(56*o.scale)+'px"';
     if(o.flip)style=' style="display:inline-block;transform:scaleX(-1)"';
-    return '<span'+style+">"+pic(o.e)+"</span>"+(o.l?'<span class="lbl">'+esc(o.l)+"</span>":"");
+    return '<span'+style+">"+pic(o.e)+"</span>"+(o.l?'<span class="lbl">'+esc(trLabel(o.l))+"</span>":"");
   }
-  return esc(String(o.l!==undefined?o.l:o));
+  var lbl=String(o.l!==undefined?o.l:o);
+  if(isHindi()){var ui={"Left":"बाईं ओर","Right":"दाईं ओर","True":"सही","False":"ग़लत","Same":"एक जैसा","Different":"अलग","More":"ज़्यादा","Fewer":"कम","Bigger":"बड़ा","Smaller":"छोटा","Yes":"हाँ","No":"नहीं"};
+    if(ui[lbl])lbl=ui[lbl];}
+  return esc(lbl);
 }
 function renderOptions(box,options,successMsg,wrongMsg){
   var grid=document.createElement("div");grid.className="opt-grid";
@@ -2272,14 +2491,14 @@ RENDER.odd=function(box,age,p){
 RENDER.quiz=function(box,age,p){
   box.innerHTML=instructionHTML(esc(p.q))
     +(p.qPic?'<div class="big-pic">'+pic(p.qPic)+"</div>":"")
-    +(p.passage?'<div class="passage">'+esc(p.passage).replace(/\n/g,"<br>")+"</div>":"");
+    +(p.passage?'<div class="passage">'+esc(trPassage(p.passage)).replace(/\n/g,"<br>")+"</div>":"");
   renderOptions(box,p.options,"Correct — clever thinking!","Not quite — think again!");
 };
 RENDER.truefalse=function(box,age,p){
   box.innerHTML=instructionHTML("Is this true or false? "+esc(p.statement))
     +(p.qPic?'<div class="big-pic">'+pic(p.qPic)+"</div>":"")
-    +'<p class="statement">'+esc(p.statement)+"</p>"
-    +'<div class="tf-row"><button data-v="true">✓ True</button><button data-v="false">✗ False</button></div>';
+    +'<p class="statement">'+esc(isHindi()?(HI_STATEMENTS[p.statement]||hiText(p.statement)):p.statement)+"</p>"
+    +'<div class="tf-row"><button data-v="true">✓ '+L("True","सही")+'</button><button data-v="false">✗ '+L("False","ग़लत")+'</button></div>';
   box.querySelectorAll(".tf-row button").forEach(function(b){
     b.onclick=function(){
       if(finished)return;
@@ -2295,10 +2514,10 @@ function sideInner(side){
     return '<span style="font-size:22px;letter-spacing:3px;line-height:1.4">'+dots+"</span>";
   }
   if(side.shadow)return '<span class="shadow-pic">'+pic(side.e)+"</span>";
-  if(side.swatch)return '<span style="display:inline-block;width:44px;height:44px;border-radius:50%;background:'+side.swatch+';border:3px solid rgba(0,0,0,.2);vertical-align:middle"></span> <span class="lbl">'+esc(side.t)+"</span>";
-  if(side.e&&side.t)return pic(side.e)+'<span class="lbl">'+esc(side.t)+"</span>";
+  if(side.swatch)return '<span style="display:inline-block;width:44px;height:44px;border-radius:50%;background:'+side.swatch+';border:3px solid rgba(0,0,0,.2);vertical-align:middle"></span> <span class="lbl">'+esc(trLabel(side.t))+"</span>";
+  if(side.e&&side.t)return pic(side.e)+'<span class="lbl">'+esc(trLabel(side.t))+"</span>";
   if(side.e)return pic(side.e);
-  return '<span class="lbl"'+(side.small?' style="font-size:16px"':"")+">"+esc(side.t)+"</span>";
+  return '<span class="lbl"'+(side.small?' style="font-size:16px"':"")+">"+esc(trLabel(side.t))+"</span>";
 }
 RENDER.match=function(box,age,p){
   box.innerHTML=instructionHTML(esc(p.q));
@@ -2362,7 +2581,7 @@ RENDER.count=function(box,age,p){
       scene.appendChild(b);
     }
     box.appendChild(scene);
-    var check=document.createElement("button");check.className="btn";check.textContent="Check ✓";
+    var check=document.createElement("button");check.className="btn";check.textContent=L("Check ✓","जाँचो ✓");
     check.style.cssText="display:block;margin:0 auto";
     check.onclick=function(){
       if(chosen===p.answer)succeed("Exactly "+p.answer+" coloured!");
@@ -2412,7 +2631,7 @@ RENDER.maths=function(box,age,p){
         if(k==="⌫")entry=entry.slice(0,-1);else if(entry.length<8)entry+=k;
         disp.textContent=entry;};
       keys.appendChild(btn);});
-    var check=document.createElement("button");check.className="btn";check.textContent="Check ✓";
+    var check=document.createElement("button");check.className="btn";check.textContent=L("Check ✓","जाँचो ✓");
     check.style.cssText="display:block;margin:14px auto 0";
     check.onclick=function(){if(finished)return;
       if(entry!==""&&Math.abs(parseFloat(entry)-p.answer)<0.001)succeed("The answer is "+p.answer+".");
@@ -2883,7 +3102,7 @@ RENDER.memory=function(box,age,p){
     stage.appendChild(g);
   }
   var ready=document.createElement("button");ready.className="btn gold";
-  ready.textContent="I'm ready — hide them!";
+  ready.textContent=L("I'm ready — hide them!","मैं तैयार हूँ — छिपा दो!");
   ready.style.cssText="display:block;margin:6px auto 0";
   box.appendChild(ready);
   ready.onclick=function(){
@@ -2972,14 +3191,14 @@ RENDER.draw=function(box,age,p){
     box.appendChild(grid);return;
   }
   box.innerHTML=instructionHTML((p.subject?pic(p.subject)+" ":"")+esc(p.q))
-    +(p.extra?'<p class="sub-note">Challenge: '+esc(p.extra)+"</p>":"")
-    +(p.labelInput?'<div style="max-width:520px;margin:0 auto 14px"><label style="font-weight:800" for="design-label">Give your design a name</label>'
-      +'<input type="text" id="design-label" maxlength="40" placeholder="My brilliant design" style="width:100%"></div>':"")
+    +(p.extra?'<p class="sub-note">'+L("Challenge","चुनौती")+': '+esc(isHindi()?(HI_DRAW_EXTRA[p.extra]||hiText(p.extra)):p.extra)+"</p>":"")
+    +(p.labelInput?'<div style="max-width:520px;margin:0 auto 14px"><label style="font-weight:800" for="design-label">' + L("Give your design a name","अपने डिज़ाइन को नाम दो") + '</label>'
+      +'<input type="text" id="design-label" maxlength="40" placeholder="'+L("My brilliant design","मेरा शानदार डिज़ाइन")+'" style="width:100%"></div>':"")
     +'<canvas class="draw" width="900" height="600" aria-label="Drawing canvas"></canvas>'
     +'<div class="tools" id="tools"></div>'
-    +'<div class="tools"><button class="btn gold" id="done-btn">✓ Done — show my stars!</button>'
-    +'<button class="btn secondary" id="save-btn">Save drawing</button>'
-    +'<button class="btn secondary" id="download-btn">Download PNG</button></div>';
+     +'<div class="tools"><button class="btn gold" id="done-btn">✓ '+L("Done — show my stars!","हो गया — मेरे तारे दिखाओ!")+'</button>'
+    +"<button class=\"btn secondary\" id=\"save-btn\">"+L("Save drawing","चित्र सहेजो")+"</button>"
+    +"<button class=\"btn secondary\" id=\"download-btn\">"+L("Download PNG","PNG डाउनलोड करो")+"</button></div>";
   var canvas=box.querySelector("canvas"),ctx=canvas.getContext("2d");
   var guideOn=true;
   function paintBg(){
@@ -3046,19 +3265,19 @@ RENDER.draw=function(box,age,p){
     tools.appendChild(b);return b;
   }
   var brushBtns=[5,12,24].map(function(size){
-    return toolBtn(size===5?"Thin":size===12?"Medium":"Thick",function(){brush=size;mode="brush";});
+    return toolBtn(size===5?L("Thin","पतला"):size===12?L("Medium","मध्यम"):L("Thick","मोटा"),function(){brush=size;mode="brush";});
   });
   var stampBtns=stamps.map(function(s){
-    var b=toolBtn(pic(s)+" Stamp",function(){mode="stamp";stamp=s;});
+    var b=toolBtn(pic(s)+" "+L("Stamp","मुहर"),function(){mode="stamp";stamp=s;});
     b.dataset.stamp=s;return b;
   });
-  var eraserBtn=toolBtn("Eraser",function(){mode="eraser";});
-  toolBtn("Undo",function(){
+  var eraserBtn=toolBtn(L("Eraser","रबड़"),function(){mode="eraser";});
+  toolBtn(L("Undo","वापस लो"),function(){
     var prev=undoStack.pop();if(!prev)return;
     var img=new Image();img.onload=function(){ctx.drawImage(img,0,0);};img.src=prev;
   });
-  toolBtn("Clear",function(){snapshot();paintBg();});
-  toolBtn("Guide on/off",function(){guideOn=!guideOn;
+  toolBtn(L("Clear","साफ़ करो"),function(){snapshot();paintBg();});
+  toolBtn(L("Guide on/off","मार्गदर्शक चालू/बंद"),function(){guideOn=!guideOn;
     showFeedback(guideOn?"Guide picture will appear when you clear.":"Guide picture hidden when you clear.","hintbox");});
   function refreshTools(){
     tools.querySelectorAll(".swatch").forEach(function(s){
@@ -3316,8 +3535,8 @@ RENDER.money=function(box,age,p){
   }
   if(p.costs){
     var list=document.createElement("div");list.className="passage";
-    list.innerHTML="<strong>Budget: ₹"+p.budget+"</strong><br>"+p.costs.map(function(c){
-      return pic(c[0])+" "+esc(c[1])+": ₹"+c[2];}).join("<br>");
+    list.innerHTML="<strong>"+L("Budget","बजट")+": ₹"+p.budget+"</strong><br>"+p.costs.map(function(c){
+      return pic(c[0])+" "+esc(trLabel(c[1]))+": ₹"+c[2];}).join("<br>");
     box.appendChild(list);
   }
   numOptionsRender(box,{options:p.options,answer:p.answer},
@@ -3339,7 +3558,7 @@ RENDER.fraction=function(box,age,p){
       bar.appendChild(seg);
     }
     box.appendChild(bar);
-    var check=document.createElement("button");check.className="btn";check.textContent="Check ✓";
+    var check=document.createElement("button");check.className="btn";check.textContent=L("Check ✓","जाँचो ✓");
     check.style.cssText="display:block;margin:0 auto";
     check.onclick=function(){
       if(on===p.num)succeed("Exactly "+p.num+"/"+p.den+" shaded!");
@@ -3481,7 +3700,7 @@ RENDER.code=function(box,age,p){
   box.appendChild(pad);
   var controls=document.createElement("div");controls.className="tools";
   controls.style.justifyContent="center";
-  controls.innerHTML='<button class="btn" id="run-btn">▶ Run program</button>'
+  controls.innerHTML='<button class="btn" id="run-btn">▶ '+L("Run program","कार्यक्रम चलाओ")+'</button>'
     +'<button class="btn secondary" id="undo-btn">⌫ Undo step</button>'
     +'<button class="btn secondary" id="clear-btn">Clear</button>';
   box.appendChild(controls);
@@ -3583,7 +3802,7 @@ RENDER.symmetry=function(box,age,p){
       grid2.appendChild(b);
     })(r,c);}}
   box.appendChild(grid2);
-  var check=document.createElement("button");check.className="btn";check.textContent="Check ✓";
+  var check=document.createElement("button");check.className="btn";check.textContent=L("Check ✓","जाँचो ✓");
   check.style.cssText="display:block;margin:0 auto";
   check.onclick=function(){
     var errors=0;
@@ -3680,7 +3899,7 @@ RENDER.measure=function(box,age,p){
     [["left",p.left],["right",p.right]].forEach(function(side){
       var div=document.createElement("div");
       var pics="";for(var i=0;i<side[1];i++)pics+=pic(p.item);
-      div.innerHTML="<h3>"+(side[0]==="left"?"Left":"Right")+"</h3>"
+      div.innerHTML="<h3>"+(side[0]==="left"?L("Left","बाईं ओर"):L("Right","दाईं ओर"))+"</h3>"
         +'<button class="scene-cell" style="width:100%;aspect-ratio:auto;min-height:140px;font-size:40px;line-height:1.4" data-side="'+side[0]+'">'+pics+"</button>";
       wrap.appendChild(div);
     });
@@ -3754,7 +3973,7 @@ RENDER.story=function(box,age,p){
         +'<input type="text" maxlength="80" aria-label="Line starting with '+esc(f.letter)+'" placeholder="'+esc(f.letter)+'...">';
     }else{
       wrap.innerHTML='<label style="font-weight:900;display:block;margin:14px 0 6px" for="story-field-'+i+'">'
-        +esc(f.label)+'</label><textarea id="story-field-'+i+'" rows="'+f.rows+'" maxlength="2000" placeholder="Write here…"></textarea>';
+        +esc(trField(f.label))+'</label><textarea id="story-field-'+i+'" rows="'+f.rows+'" maxlength="2000" placeholder="'+L("Write here…","यहाँ लिखो…")+'"></textarea>';
     }
     form.appendChild(wrap);
     inputs.push(wrap.querySelector("input,textarea"));
@@ -3762,8 +3981,8 @@ RENDER.story=function(box,age,p){
   box.appendChild(form);
   var controls=document.createElement("div");controls.className="tools";
   controls.style.justifyContent="center";
-  controls.innerHTML='<button class="btn gold" id="done-btn">✓ Done — show my stars!</button>'
-    +'<button class="btn secondary" id="save-btn">Save my writing</button>';
+  controls.innerHTML='<button class="btn gold" id="done-btn">✓ '+L("Done — show my stars!","हो गया — मेरे तारे दिखाओ!")+'</button>'
+    +'<button class="btn secondary" id="save-btn">'+L("Save my writing","मेरा लेखन सहेजो")+'</button>';
   box.appendChild(controls);
   function collectText(){
     return p.fields.map(function(f,i){
@@ -3805,9 +4024,10 @@ function topbarHTML(){
   return '<div class="topbar"><button class="profile-btn" id="profile-btn" aria-label="Edit player profile">'
    +'<span class="avatar">'+pic(store.profile.avatar)+'</span><span>'+esc(store.profile.name)+'</span></button>'
    +'<span class="pill" aria-label="Total stars">'+pic("⭐")+" "+totalStars()+'</span><span class="spacer"></span>'
-   +'<button class="icon-btn" id="sound-btn" aria-label="Toggle sound">'+(store.sound?"Sound on":"Sound off")+'</button>'
-   +'<button class="icon-btn" id="voice-btn" aria-label="Toggle voice instructions">'+(store.voice===false?"Voice off":"Voice on")+'</button>'
-   +'<button class="pill" id="parents-btn">Parents</button></div>';
+   +'<button class="icon-btn" id="lang-btn" aria-label="Language / भाषा">'+(store.lang==="hi"?"English":"हिन्दी")+'</button>'
+   +'<button class="icon-btn" id="sound-btn" aria-label="Toggle sound">'+(store.sound?L("Sound on","ध्वनि चालू"):L("Sound off","ध्वनि बंद"))+'</button>'
+   +'<button class="icon-btn" id="voice-btn" aria-label="Toggle voice instructions">'+(store.voice===false?L("Voice off","आवाज़ बंद"):L("Voice on","आवाज़ चालू"))+'</button>'
+   +'<button class="pill" id="parents-btn">'+L("Parents","माता-पिता")+'</button></div>';
 }
 function bindTopbar(){
   document.getElementById("profile-btn").onclick=openProfile;
@@ -3815,7 +4035,15 @@ function bindTopbar(){
   document.getElementById("sound-btn").onclick=function(){
     store.sound=!store.sound;saveStore();render();if(store.sound)soundClick();};
   var vb=document.getElementById("voice-btn");
-  if(vb)vb.onclick=function(){store.voice=store.voice===false?true:false;saveStore();if(store.voice===false)stopSpeak();render();if(store.voice)playClip("welcome");};
+  if(vb)vb.onclick=function(){store.voice=store.voice===false?true:false;saveStore();if(store.voice===false)stopSpeak();render();if(store.voice){if(store.lang==="hi")playClipHi("welcome");else playClip("welcome");}};
+  var lb=document.getElementById("lang-btn");
+  if(lb)lb.onclick=function(){
+    stopSpeak();
+    if(store.lang==="hi"){store.lang="en";saveStore();render();if(store.voice!==false)playClip("welcome");}
+    else{store.lang="hi";saveStore();
+      loadHindi().then(function(){render();if(store.voice!==false){ensureHindiTTS().catch(function(){});playClipHi("welcome");}})
+      .catch(function(){store.lang="en";saveStore();render();});}
+  };
 }
 function setAgeTheme(age){
   var a=ageInfo(age),r=document.documentElement.style;
@@ -3829,7 +4057,7 @@ function render(){stopSpeak();
   else if(view.name==="play")renderPlay();
   else if(view.name==="parents")renderParents();
 }
-function openAge(age){view={name:"sections",age:age};soundClick();render();if(store.voice!==false)ensureTTS().catch(function(){});}
+function openAge(age){view={name:"sections",age:age};soundClick();render();if(store.voice!==false){if(store.lang==="hi")ensureHindiTTS().catch(function(){});else ensureTTS().catch(function(){});}}
 function openList(age,section){
   listState={age:age,q:"",section:(section===undefined?-1:section),engine:"",status:"all",page:1};
   view={name:"list",age:age};soundClick();render();
@@ -3840,26 +4068,26 @@ function openPlay(age,n){
 }
 function renderHome(){
   document.documentElement.style.setProperty("--ageaccent","#7c3aed");
-  var h=topbarHTML()+'<div class="hero"><h1>Choose your world, '+esc(store.profile.name)+'!</h1>'
-   +'<p>3,000 playable activities for every age from 3 to 12 — 30,000 in all, matching the illustrated activity books. '
-   +'Puzzles, mazes, drawing, maths, words, coding and more. Earn stars as you go!</p></div>';
+  var h=topbarHTML()+'<div class="hero"><h1>'+L("Choose your world, ","अपनी दुनिया चुनो, ")+esc(store.profile.name)+'!</h1>'
+   +'<p>'+L("3,000 playable activities for every age from 3 to 12 — 30,000 in all, matching the illustrated activity books. Puzzles, mazes, drawing, maths, words, coding and more. Earn stars as you go!",
+     "3 से 12 साल की हर उम्र के लिए 3,000 खेलने योग्य गतिविधियाँ — कुल 30,000, सचित्र गतिविधि पुस्तकों से मेल खाती हुईं। पहेलियाँ, भूलभुलैया, चित्र, गणित, शब्द, कोडिंग और बहुत कुछ। आगे बढ़ते हुए तारे कमाओ!")+'</p></div>';
   if(store.last){
     var la=ageInfo(store.last.age),lm=activityMeta(store.last.age,store.last.n);
     h+='<button class="continue-card" id="continue-btn" style="background:linear-gradient(140deg,'+la.c1+","+la.c2+')">'
-     +'<span class="big">'+pic(la.mascot)+'</span><span><strong>Continue where you left off</strong>'
-     +"Age "+store.last.age+" · Activity #"+store.last.n+" — "+esc(lm.title)+"</span></button>";
+     +'<span class="big">'+pic(la.mascot)+'</span><span><strong>'+L("Continue where you left off","जहाँ छोड़ा था वहाँ से जारी रखो")+'</strong>'
+     +L("Age ","उम्र ")+store.last.age+" · "+L("Activity #","गतिविधि #")+store.last.n+" — "+esc(trTitle(lm.title))+"</span></button>";
   }
   h+='<div class="age-grid">';
   AGES.forEach(function(a){
     var p=progressFor(a.age,1,3000);
     h+='<button class="age-card" data-age="'+a.age+'" style="background:linear-gradient(150deg,'+a.c1+","+a.c2+')" aria-label="Age '+a.age+", "+esc(a.name)+'">'
-     +'<span class="age-badge">Age '+a.age+'</span><span class="scene" aria-hidden="true">'
+     +'<span class="age-badge">'+L("Age ","उम्र ")+a.age+'</span><span class="scene" aria-hidden="true">'
      +a.scene.map(function(e){return pic(e);}).join("")
-     +'</span><h2>'+esc(a.name)+'</h2><span class="tag">'+esc(a.tag)+'</span>'
+     +'</span><h2>'+esc(trAgeName(a))+'</h2><span class="tag">'+esc(trAgeTag(a))+'</span>'
      +'<span class="progress"><i style="width:'+Math.round(p.done/3000*100)+'%"></i></span>'
-     +'<span class="meta"><span>'+p.done.toLocaleString()+"/3,000 played</span><span>⭐ "+p.stars.toLocaleString()+"</span></span></button>";
+     +'<span class="meta"><span>'+p.done.toLocaleString()+"/3,000 "+L("played","खेले गए")+'</span><span>⭐ '+p.stars.toLocaleString()+"</span></span></button>";
   });
-  h+='</div><p class="footer-note">Every activity is numbered 1–3,000 to match its sheet in the printed book for that age.</p>';
+  h+='</div><p class="footer-note">'+L("Every activity is numbered 1–3,000 to match its sheet in the printed book for that age.","हर गतिविधि पर 1–3,000 नंबर है, जो उस उम्र की छपी पुस्तक की शीट से मेल खाता है।")+'</p>';
   app.innerHTML=h;bindTopbar();
   if(store.last)document.getElementById("continue-btn").onclick=function(){
     openPlay(store.last.age,store.last.n);};
@@ -3870,31 +4098,32 @@ function bannerHTML(age,sub){
   var a=ageInfo(age);
   return '<div class="banner" style="background:linear-gradient(140deg,'+a.c1+","+a.c2+')">'
    +'<div class="scene" aria-hidden="true">'+a.scene.map(function(e){return pic(e);}).join("")+"</div>"
-   +"<h1>Age "+age+": "+esc(a.name)+"</h1><p>"+esc(sub)+"</p></div>";
+   +"<h1>"+L("Age ","उम्र ")+age+": "+esc(trAgeName(a))+"</h1><p>"+esc(sub)+"</p></div>";
 }
 function renderSections(){
   setAgeTheme(view.age);
   var p=progressFor(view.age,1,3000);
-  var h=topbarHTML()+'<button class="back-btn" id="back">← All ages</button>'
-   +bannerHTML(view.age,ageInfo(view.age).tag+" You have played "+p.done.toLocaleString()
-     +" of 3,000 activities and earned "+p.stars.toLocaleString()+" stars.")
+  var h=topbarHTML()+'<button class="back-btn" id="back">← '+L("All ages","सभी उम्र")+'</button>'
+   +bannerHTML(view.age,trAgeTag(ageInfo(view.age))+" "+(isHindi()
+     ?"तुमने 3,000 में से "+p.done.toLocaleString()+" गतिविधियाँ खेली हैं और "+p.stars.toLocaleString()+" तारे कमाए हैं।"
+     :"You have played "+p.done.toLocaleString()+" of 3,000 activities and earned "+p.stars.toLocaleString()+" stars."))
    +'<div class="toolbar">'
-   +'<button class="btn" id="browse-all">Browse all 3,000</button>'
-   +'<button class="btn gold" id="surprise">Surprise me</button>'
+   +'<button class="btn" id="browse-all">'+L("Browse all 3,000","सभी 3,000 देखो")+'</button>'
+   +'<button class="btn gold" id="surprise">'+L("Surprise me","मुझे चौंकाओ")+'</button>'
    +(store.last&&store.last.age===view.age
-     ?'<button class="btn secondary" id="continue-btn">Continue #'+store.last.n+"</button>":"")
+     ?'<button class="btn secondary" id="continue-btn">'+L("Continue #","जारी रखो #")+store.last.n+"</button>":"")
    +'<span class="grow"></span>'
-   +'<label style="font-weight:800" for="jump-input">Jump to #</label>'
+   +'<label style="font-weight:800" for="jump-input">'+L("Jump to #","नंबर पर जाओ #")+'</label>'
    +'<input type="number" id="jump-input" min="1" max="3000" placeholder="1–3000" style="width:120px">'
-   +'<button class="btn secondary" id="jump-btn">Go</button></div>'
+   +'<button class="btn secondary" id="jump-btn">'+L("Go","जाओ")+'</button></div>'
    +'<div class="section-grid">';
   SECTIONS.forEach(function(s,i){
     var sp=progressFor(view.age,i*300+1,i*300+300);
     h+='<button class="section-card" data-sec="'+i+'"><span class="ic" aria-hidden="true">'+pic(s.icon)+"</span>"
-     +"<h2>"+esc(s.name)+"</h2>"
+     +"<h2>"+esc(trSection(i))+"</h2>"
      +'<span class="progress"><i style="width:'+Math.round(sp.done/300*100)+'%"></i></span>'
-     +'<span class="meta">Activities '+(i*300+1).toLocaleString()+"–"+((i+1)*300).toLocaleString()
-     +" · "+sp.done+"/300 played · ⭐ "+sp.stars+"/900</span></button>";
+     +'<span class="meta">'+L("Activities ","गतिविधियाँ ")+(i*300+1).toLocaleString()+"–"+((i+1)*300).toLocaleString()
+     +" · "+sp.done+"/300 "+L("played","खेले गए")+" · ⭐ "+sp.stars+"/900</span></button>";
   });
   h+="</div>";
   app.innerHTML=h;bindTopbar();
@@ -3925,6 +4154,8 @@ function filteredActivities(){
     if(listState.engine&&m.engine!==listState.engine)continue;
     if(q&&m.title.toLowerCase().indexOf(q)<0
       &&ENGINES[m.engine].label.toLowerCase().indexOf(q)<0
+      &&trTitle(m.title).toLowerCase().indexOf(q)<0
+      &&trEngine(m.engine).toLowerCase().indexOf(q)<0
       &&String(n)!==q)continue;
     if(listState.status!=="all"){
       var st=getStars(listState.age,n);
@@ -3941,25 +4172,25 @@ function renderList(){
   var age=view.age;
   var enginesPresent={};
   for(var n=1;n<=3000;n++)enginesPresent[activityMeta(age,n).engine]=true;
-  var h=topbarHTML()+'<button class="back-btn" id="back">← Age '+age+" sections</button>"
-   +bannerHTML(age,"Search, filter and pick any of the 3,000 activities. "
-     +"Numbers match the printed book.")
+  var h=topbarHTML()+'<button class="back-btn" id="back">← '+L("Age ","उम्र ")+age+" "+L("sections","भाग")+'</button>'
+   +bannerHTML(age,L("Search, filter and pick any of the 3,000 activities. Numbers match the printed book.",
+     "3,000 गतिविधियों में से कोई भी खोजो, छाँटो और चुनो। नंबर छपी पुस्तक से मेल खाते हैं।"))
    +'<div class="toolbar">'
-   +'<input type="search" id="f-q" class="grow" placeholder="Search titles or game types…" value="'+esc(listState.q)+'" aria-label="Search activities">'
-   +'<select id="f-section" aria-label="Filter by section"><option value="-1">All sections</option>'
-   +SECTIONS.map(function(s,i){return '<option value="'+i+'"'+(listState.section===i?" selected":"")+">"+esc(s.name)+"</option>";}).join("")
+   +'<input type="search" id="f-q" class="grow" placeholder="'+L("Search titles or game types…","शीर्षक या खेल के प्रकार खोजो…")+'" value="'+esc(listState.q)+'" aria-label="Search activities">'
+   +'<select id="f-section" aria-label="Filter by section"><option value="-1">'+L("All sections","सभी भाग")+'</option>'
+   +SECTIONS.map(function(s,i){return '<option value="'+i+'"'+(listState.section===i?" selected":"")+">"+esc(trSection(i))+"</option>";}).join("")
    +"</select>"
-   +'<select id="f-engine" aria-label="Filter by game type"><option value="">All game types</option>'
+   +'<select id="f-engine" aria-label="Filter by game type"><option value="">'+L("All game types","सभी खेल प्रकार")+'</option>'
    +Object.keys(ENGINES).filter(function(k){return enginesPresent[k];}).map(function(k){
-      return '<option value="'+k+'"'+(listState.engine===k?" selected":"")+">"+esc(ENGINES[k].label)+"</option>";}).join("")
+      return '<option value="'+k+'"'+(listState.engine===k?" selected":"")+">"+esc(trEngine(k))+"</option>";}).join("")
    +"</select>"
    +'<select id="f-status" aria-label="Filter by progress">'
-   +[["all","All progress"],["todo","Not played yet"],["done","Played"],["perfect","3 stars"]].map(function(o){
+   +[["all",L("All progress","सारी प्रगति")],["todo",L("Not played yet","अभी नहीं खेले")],["done",L("Played","खेले गए")],["perfect",L("3 stars","3 तारे")]].map(function(o){
       return '<option value="'+o[0]+'"'+(listState.status===o[0]?" selected":"")+">"+o[1]+"</option>";}).join("")
    +"</select>"
-   +'<label style="font-weight:800" for="jump-input">Jump to #</label>'
+   +'<label style="font-weight:800" for="jump-input">'+L("Jump to #","नंबर पर जाओ #")+'</label>'
    +'<input type="number" id="jump-input" min="1" max="3000" placeholder="1–3000" style="width:110px">'
-   +'<button class="btn secondary" id="jump-btn">Go</button></div>'
+   +'<button class="btn secondary" id="jump-btn">'+L("Go","जाओ")+'</button></div>'
    +'<p id="result-count" style="font-weight:800;color:var(--muted)"></p>'
    +'<div class="act-grid" id="act-grid"></div>'
    +'<div class="pager" id="pager"></div>';
@@ -3979,28 +4210,29 @@ function renderList(){
     if(listState.page<1)listState.page=1;
     var start=(listState.page-1)*PAGE_SIZE;
     var pageItems=results.slice(start,start+PAGE_SIZE);
-    document.getElementById("result-count").textContent=
-      results.length.toLocaleString()+" activit"+(results.length===1?"y":"ies")
+    document.getElementById("result-count").textContent=isHindi()
+      ?results.length.toLocaleString()+" गतिविधियाँ मिलीं · पृष्ठ "+listState.page+" / "+pages
+      :results.length.toLocaleString()+" activit"+(results.length===1?"y":"ies")
       +" found · page "+listState.page+" of "+pages;
     var grid=document.getElementById("act-grid");
     if(!pageItems.length){
-      grid.innerHTML='<p style="font-weight:800;color:var(--muted)">No activities match — try a different search or filter.</p>';
+      grid.innerHTML='<p style="font-weight:800;color:var(--muted)">'+L("No activities match — try a different search or filter.","कोई गतिविधि नहीं मिली — दूसरी खोज या छँटाई आज़माओ।")+'</p>';
     }else{
       grid.innerHTML=pageItems.map(function(m){
         return '<button class="act-card" data-n="'+m.n+'">'
          +'<span class="ic" aria-hidden="true">'+iconHTML(ENGINES[m.engine].icon)+"</span>"
-         +"<span><h2>"+esc(m.title)+'</h2><span class="sub">'
+         +"<span><h2>"+esc(trTitle(m.title))+'</h2><span class="sub">'
          +'<span class="num-badge">#'+m.n.toLocaleString()+"</span> "
-         +esc(ENGINES[m.engine].label)+" · "+esc(SECTIONS[m.section].name)
+         +esc(trEngine(m.engine))+" · "+esc(trSection(m.section))
          +"</span><br>"+starHTML(getStars(age,m.n))+"</span></button>";
       }).join("");
       grid.querySelectorAll(".act-card").forEach(function(b){
         b.onclick=function(){soundClick();openPlay(age,+b.dataset.n);};});
     }
     var pager=document.getElementById("pager");
-    pager.innerHTML='<button class="btn secondary" id="page-prev" '+(listState.page<=1?"disabled":"")+'>← Previous</button>'
-     +"<span>Page "+listState.page+" of "+pages+"</span>"
-     +'<button class="btn secondary" id="page-next" '+(listState.page>=pages?"disabled":"")+'>Next →</button>';
+    pager.innerHTML='<button class="btn secondary" id="page-prev" '+(listState.page<=1?"disabled":"")+'>← '+L("Previous","पिछला")+'</button>'
+     +"<span>"+L("Page ","पृष्ठ ")+listState.page+L(" of "," / ")+pages+"</span>"
+     +'<button class="btn secondary" id="page-next" '+(listState.page>=pages?"disabled":"")+'>'+L("Next","अगला")+' →</button>';
     var prev=document.getElementById("page-prev"),next=document.getElementById("page-next");
     if(prev)prev.onclick=function(){listState.page--;drawResults();window.scrollTo(0,0);};
     if(next)next.onclick=function(){listState.page++;drawResults();window.scrollTo(0,0);};
@@ -4026,26 +4258,28 @@ function renderPlay(){
   var meta=content.meta,p=content.params;
   currentHint=p.hint||"Take your time and think it through.";
   var h=topbarHTML()
-   +'<div class="play-head"><button class="back-btn" id="back" style="margin:0">← Activities</button>'
-   +"<h1>"+iconHTML(ENGINES[meta.engine].icon)+" "+esc(meta.title)+"</h1>"
-   +'<span class="pill">Age '+view.age+" · #"+view.n.toLocaleString()+" of 3,000</span>"
+   +'<div class="play-head"><button class="back-btn" id="back" style="margin:0">← '+L("Activities","गतिविधियाँ")+'</button>'
+   +"<h1>"+iconHTML(ENGINES[meta.engine].icon)+" "+esc(trTitle(meta.title))+"</h1>"
+   +'<span class="pill">'+L("Age ","उम्र ")+view.age+" · #"+view.n.toLocaleString()+L(" of 3,000"," / 3,000")+'</span>'
    +starHTML(getStars(view.age,view.n))
-   +'<button class="hint-btn" id="hint-btn">'+pic("💡")+" Hint</button></div>"
+   +'<button class="hint-btn" id="hint-btn">'+pic("💡")+" "+L("Hint","संकेत")+"</button></div>"
    +'<p class="sub-note" style="text-align:left;margin:0 0 12px">'
-   +esc(SECTIONS[meta.section].name)+" · "+esc(ENGINES[meta.engine].label)
-   +" · Sheet #"+view.n.toLocaleString()+" in the Age "+view.age+" book</p>"
+   +esc(trSection(meta.section))+" · "+esc(trEngine(meta.engine))
+   +(isHindi()?" · उम्र "+view.age+" की पुस्तक में शीट #"+view.n.toLocaleString()
+     :" · Sheet #"+view.n.toLocaleString()+" in the Age "+view.age+" book")+"</p>"
    +'<div class="game-card" id="game"></div>'
    +'<div class="feedback" id="feedback" role="status" aria-live="polite"></div>'
    +'<div class="toolbar" style="margin-top:16px;justify-content:space-between">'
-   +'<button class="btn secondary" id="prev-btn">← Previous</button>'
-   +'<button class="btn secondary" id="next-btn2">Next activity →</button></div>';
+   +'<button class="btn secondary" id="prev-btn">← '+L("Previous","पिछली")+'</button>'
+   +'<button class="btn secondary" id="next-btn2">'+L("Next activity","अगली गतिविधि")+' →</button></div>';
   app.innerHTML=h;bindTopbar();
   document.getElementById("back").onclick=function(){
     if(listState.age!==view.age)listState={age:view.age,q:"",section:meta.section,engine:"",status:"all",page:1};
     view={name:"list",age:view.age};render();};
   document.getElementById("hint-btn").onclick=function(){
     if(currentHintAction)currentHintAction();
-    else showFeedback(pic("💡")+" "+esc(currentHint),"hintbox");};
+    else{showFeedback(pic("💡")+" "+esc(trHint(currentHint)),"hintbox");
+      if(store.voice!==false)speak(trHint(currentHint));}};
   document.getElementById("prev-btn").onclick=function(){
     openPlay(view.age,view.n===1?3000:view.n-1);};
   document.getElementById("next-btn2").onclick=function(){
@@ -4056,12 +4290,13 @@ function renderPlay(){
 }
 function showFeedback(msg,kind,buttons){
   var f=document.getElementById("feedback");if(!f)return;
+  if(isHindi()&&msg&&String(msg).indexOf("<")<0)msg=esc(hiFeedback(plainText(msg)));
   f.className="feedback show "+kind;f.innerHTML=msg+(buttons||"");
   f.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function wrong(msg){
   if(finished)return;mistakes++;soundTry();speakFeedback("try",msg);
-  showFeedback(msg||"Good try! Have another go — you can do it.","try");
+  showFeedback(msg||L("Good try! Have another go — you can do it.","अच्छी कोशिश! एक बार फिर कोशिश करो — तुम कर सकते हो।"),"try");
 }
 function succeed(msg){
   if(finished)return;finished=true;soundGood();speakFeedback("good",msg);
@@ -4080,11 +4315,12 @@ function succeed(msg){
     }
     game.appendChild(c);setTimeout(function(){c.remove();},2800);
   }
-  var praise=["Brilliant!","You did it!","Super work!","Amazing!"][Math.floor(Math.random()*4)];
-  showFeedback(praise+" "+esc(msg||"")+"<br>"+starHTML(stars),
-    "good",'<div class="row"><button class="btn" id="next-btn">Next activity →</button>'
-    +'<button class="btn secondary" id="replay-btn">Play again</button>'
-    +'<button class="btn secondary" id="list-btn">All activities</button></div>');
+  var praise=(isHindi()?["शानदार!","तुमने कर दिखाया!","बहुत बढ़िया काम!","कमाल!"]
+    :["Brilliant!","You did it!","Super work!","Amazing!"])[Math.floor(Math.random()*4)];
+  showFeedback(praise+" "+esc(isHindi()&&msg?hiFeedback(msg):(msg||""))+"<br>"+starHTML(stars),
+    "good",'<div class="row"><button class="btn" id="next-btn">'+L("Next activity","अगली गतिविधि")+' →</button>'
+    +'<button class="btn secondary" id="replay-btn">'+L("Play again","फिर खेलो")+'</button>'
+    +'<button class="btn secondary" id="list-btn">'+L("All activities","सभी गतिविधियाँ")+'</button></div>');
   document.getElementById("next-btn").onclick=function(){
     openPlay(view.age,view.n===3000?1:view.n+1);};
   document.getElementById("replay-btn").onclick=render;
@@ -4099,12 +4335,12 @@ function openProfile(){
   var avatars=["🦊","🐰","🦁","🐼","🦉","🐸","🚀","🦄","🐙","🤖","🦋","🐯"];
   var chosen=store.profile.avatar;
   root.innerHTML='<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Player profile">'
-   +'<h2>Who is playing?</h2><label for="name-input" style="font-weight:800">Your name</label>'
+   +'<h2>'+L("Who is playing?","कौन खेल रहा है?")+'</h2><label for="name-input" style="font-weight:800">'+L("Your name","तुम्हारा नाम")+'</label>'
    +'<input type="text" id="name-input" maxlength="20" value="'+esc(store.profile.name)+'">'
-   +'<p style="font-weight:800;margin:0 0 8px">Pick your avatar</p><div class="avatar-grid">'
+   +'<p style="font-weight:800;margin:0 0 8px">'+L("Pick your avatar","अपना अवतार चुनो")+'</p><div class="avatar-grid">'
    +avatars.map(function(a){return '<button data-avatar="'+a+'" class="'+(a===chosen?"sel":"")+'" aria-label="Avatar">'+pic(a)+"</button>";}).join("")
-   +'</div><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="save-profile">Save ✓</button>'
-   +'<button class="btn secondary" id="close-profile">Cancel</button></div></div></div>';
+   +'</div><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="save-profile">'+L("Save ✓","सहेजो ✓")+'</button>'
+   +'<button class="btn secondary" id="close-profile">'+L("Cancel","रद्द करो")+'</button></div></div></div>';
   root.querySelectorAll("[data-avatar]").forEach(function(b){
     b.onclick=function(){chosen=b.dataset.avatar;soundClick();
       root.querySelectorAll("[data-avatar]").forEach(function(x){x.classList.toggle("sel",x===b);});};});
@@ -4126,14 +4362,14 @@ function renderParents(){
     engineCounts[e]=(engineCounts[e]||0)+1;
   }
   var rows=AGES.map(function(a){var p=progressFor(a.age,1,3000);
-    return "<tr><td>Age "+a.age+" — "+esc(a.name)+"</td><td>3,000</td><td>"
+    return "<tr><td>"+L("Age ","उम्र ")+a.age+" — "+esc(trAgeName(a))+"</td><td>3,000</td><td>"
       +p.done.toLocaleString()+"</td><td>⭐ "+p.stars.toLocaleString()+" / 9,000</td></tr>";}).join("");
   var engineRows=Object.keys(ENGINES).map(function(k){
-    return "<tr><td>"+iconHTML(ENGINES[k].icon)+" "+esc(ENGINES[k].label)+"</td><td>"
+    return "<tr><td>"+iconHTML(ENGINES[k].icon)+" "+esc(trEngine(k))+"</td><td>"
       +(engineCounts[k]||0).toLocaleString()+"</td></tr>";}).join("");
   var creationsHTML="";
   if(store.creations&&store.creations.length){
-    creationsHTML="<h2>Saved creations</h2>"+store.creations.map(function(c){
+    creationsHTML="<h2>"+L("Saved creations","सहेजी गई रचनाएँ")+"</h2>"+store.creations.map(function(c){
       if(c.kind==="drawing")
         return '<div class="card" style="margin-bottom:14px"><p><strong>'
           +esc(c.label||c.prompt)+"</strong> (age "+c.age+' world)</p>'
@@ -4144,8 +4380,9 @@ function renderParents(){
         +esc(c.text)+"</p></div>";
     }).join("");
   }
-  var h=topbarHTML()+'<button class="back-btn" id="back">← Back to playing</button>'
-   +'<div class="parents"><div class="card"><h1 style="margin-top:0">Parents &amp; About</h1>'
+  var h=topbarHTML()+'<button class="back-btn" id="back">← '+L("Back to playing","खेल पर वापस")+'</button>'
+   +'<div class="parents"><div class="card"><h1 style="margin-top:0">'+L("Parents &amp; About","माता-पिता और जानकारी")+'</h1>'
+   +(isHindi()?"<p><strong>पूरी लाइब्रेरी यहाँ है:</strong> 3–12 साल की हर उम्र के लिए ठीक <strong>3,000 खेलने योग्य गतिविधियाँ — कुल 30,000</strong> — सचित्र गतिविधि पुस्तकों के ही 10 भागों और विषय-दुनियाओं में। गतिविधियों के नंबर छपी शीटों से मेल खाते हैं। हिंदी आवाज़ डिवाइस पर ही चलती है; कोई खाता, विज्ञापन या ट्रैकिंग नहीं है।</p>":"")
    +"<p><strong>The full library is here:</strong> exactly <strong>3,000 playable activities per age "
    +"for ages 3–12 — 30,000 in total</strong> — in the same 10 sections and theme worlds as the illustrated "
    +"activity books. Activity numbers match the printed sheets, and the "+layoutCount+" book layout types "
@@ -4154,32 +4391,32 @@ function renderParents(){
    +"<p>Activities are generated deterministically from seeds when opened, with a uniqueness check "
    +"so no activity repeats within an age. Search, filters, jump-to-number and continue-where-you-left-off "
    +"make the library easy to explore.</p></div>"
-   +"<h2>Check the library</h2><div class=\"card\">"
+   +"<h2>"+L("Check the library","लाइब्रेरी जाँचो")+"</h2><div class=\"card\">"
    +"<p>Run the built-in check: it generates every activity for an age and verifies the count, "
    +"the 300-per-section structure and that all 3,000 are unique.</p>"
    +'<div class="toolbar"><select id="verify-age" aria-label="Age to verify">'
-   +AGES.map(function(a){return '<option value="'+a.age+'">Age '+a.age+"</option>";}).join("")
-   +'</select><button class="btn" id="verify-btn">Verify this age</button>'
-   +'<button class="btn secondary" id="verify-all-btn">Verify all 10 ages</button></div>'
+   +AGES.map(function(a){return '<option value="'+a.age+'">'+L("Age ","उम्र ")+a.age+"</option>";}).join("")
+   +'</select><button class="btn" id="verify-btn">'+L("Verify this age","यह उम्र जाँचो")+'</button>'
+   +'<button class="btn secondary" id="verify-all-btn">'+L("Verify all 10 ages","सभी 10 उम्र जाँचो")+'</button></div>'
    +'<p id="verify-result" style="font-weight:800;color:var(--ink)"></p></div>'
-   +"<h2>Roadmap</h2><div class=\"card\"><ul>"
+   +"<h2>"+L("Roadmap","आगे की योजना")+"</h2><div class=\"card\"><ul>"
    +"<li><strong>Done:</strong> all 10 age worlds, 30,000 playable activities, stars, hints, profiles, "
    +"saved drawings and writing, search and progress.</li>"
    +"<li><strong>Next phase — offline everywhere:</strong> package this same codebase as an installable "
    +"PWA (web app manifest + service worker) for fully offline play, then wrap it with Capacitor for "
    +"Android and iOS store releases. The app already has no external dependencies — pictures are bundled "
    +"artwork — which makes that packaging straightforward.</li></ul></div>"
-   +"<h2>Privacy &amp; safety</h2><div class=\"card\"><p><strong>No accounts, no ads, no tracking, no chat.</strong> "
+   +"<h2>"+L("Privacy &amp; safety","गोपनीयता और सुरक्षा")+"</h2><div class=\"card\"><p><strong>No accounts, no ads, no tracking, no chat.</strong> "
    +"The player name, avatar, stars, progress and saved creations are stored only on this device "
    +"(browser local storage, in a compact format) and never leave it. "
    +"Sound uses simple tones generated on the device.</p>"
-   +'<p><button class="btn secondary" id="reset-btn">Reset all progress</button></p></div>'
+   +'<p><button class="btn secondary" id="reset-btn">'+L("Reset all progress","सारी प्रगति रीसेट करो")+'</button></p></div>'
    +creationsHTML
-   +"<h2>Activity counts</h2><div class=\"card\"><table class=\"counts\">"
-   +"<tr><th>Age world</th><th>Activities</th><th>Played</th><th>Stars</th></tr>"+rows+"</table>"
-   +'<table class="counts" style="margin-top:18px"><tr><th>Game engine</th><th>Activities</th></tr>'
+   +"<h2>"+L("Activity counts","गतिविधियों की संख्या")+"</h2><div class=\"card\"><table class=\"counts\">"
+   +"<tr><th>"+L("Age world","उम्र दुनिया")+"</th><th>"+L("Activities","गतिविधियाँ")+"</th><th>"+L("Played","खेले गए")+"</th><th>"+L("Stars","तारे")+"</th></tr>"+rows+"</table>"
+   +'<table class="counts" style="margin-top:18px"><tr><th>'+L("Game engine","खेल प्रकार")+'</th><th>'+L("Activities","गतिविधियाँ")+'</th></tr>'
    +engineRows+"</table></div>"
-   +"<h2>Artwork credit</h2><div class=\"card\"><p>Picture artwork uses Twemoji graphics, "
+   +"<h2>"+L("Artwork credit","चित्र श्रेय")+"</h2><div class=\"card\"><p>Picture artwork uses Twemoji graphics, "
    +"© Twitter, Inc. and other contributors, licensed under "
    +'<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. '
    +"The artwork is bundled into this page as an inline SVG sprite, so pictures work with no network requests.</p></div>"
@@ -4215,10 +4452,11 @@ function renderParents(){
   };
   var resetBtn=document.getElementById("reset-btn"),armed=false;
   resetBtn.onclick=function(){
-    if(!armed){armed=true;resetBtn.textContent="Tap again to confirm reset";return;}
+    if(!armed){armed=true;resetBtn.textContent=L("Tap again to confirm reset","रीसेट पक्का करने के लिए फिर छुओ");return;}
     store.stars={};store.creations=[];store.last=null;saveStore();renderParents();};
 }
-render();
+if(store.lang==="hi"){loadHindi().then(render).catch(function(){store.lang="en";render();});}
+else render();
 </script>
 
 </script>
