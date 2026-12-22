@@ -2276,7 +2276,8 @@ RENDER.quiz=function(box,age,p){
   renderOptions(box,p.options,"Correct — clever thinking!","Not quite — think again!");
 };
 RENDER.truefalse=function(box,age,p){
-  box.innerHTML=(p.qPic?'<div class="big-pic">'+pic(p.qPic)+"</div>":"")
+  box.innerHTML=instructionHTML("Is this true or false? "+esc(p.statement))
+    +(p.qPic?'<div class="big-pic">'+pic(p.qPic)+"</div>":"")
     +'<p class="statement">'+esc(p.statement)+"</p>"
     +'<div class="tf-row"><button data-v="true">✓ True</button><button data-v="false">✗ False</button></div>';
   box.querySelectorAll(".tf-row button").forEach(function(b){
@@ -3828,7 +3829,7 @@ function render(){stopSpeak();
   else if(view.name==="play")renderPlay();
   else if(view.name==="parents")renderParents();
 }
-function openAge(age){view={name:"sections",age:age};soundClick();render();}
+function openAge(age){view={name:"sections",age:age};soundClick();render();if(store.voice!==false)ensureTTS().catch(function(){});}
 function openList(age,section){
   listState={age:age,q:"",section:(section===undefined?-1:section),engine:"",status:"all",page:1};
   view={name:"list",age:age};soundClick();render();
@@ -4049,8 +4050,9 @@ function renderPlay(){
     openPlay(view.age,view.n===1?3000:view.n-1);};
   document.getElementById("next-btn2").onclick=function(){
     openPlay(view.age,view.n===3000?1:view.n+1);};
+  lastInstruction="";
   RENDER[meta.engine](document.getElementById("game"),view.age,p,meta);
-  if(view.age<=7&&lastInstruction)setTimeout(function(){speak(lastInstruction);},350);
+  if(store.voice!==false&&lastInstruction)setTimeout(function(){speak(lastInstruction);},350);
 }
 function showFeedback(msg,kind,buttons){
   var f=document.getElementById("feedback");if(!f)return;
